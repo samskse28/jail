@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>Тюрьма 3D — v0.5</title>
+  <title>Тюрьма 3D — v0.6</title>
   <style>
     * { margin: 0; padding: 0; box-sizing: border-box; }
     html, body { width: 100%; height: 100%; overflow: hidden; background: #111; font-family: system-ui, sans-serif; }
@@ -19,6 +19,33 @@
       position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
       background: rgba(0,0,0,.6); padding: 6px 12px; border-radius: 10px;
       font-size: 12px; text-align: center; max-width: 92vw;
+    }
+
+    /* Кнопка карты вверху справа */
+    #btnMapTop {
+      position: absolute; top: 10px; right: 14px;
+      pointer-events: auto; cursor: pointer;
+      background: rgba(0,0,0,.65); border: 2px solid rgba(255,255,255,.45);
+      color: #fff; padding: 8px 14px; border-radius: 10px;
+      font-size: 13px; font-weight: 600; user-select: none;
+    }
+    #btnMapTop:active { background: rgba(255,255,255,.3); }
+
+    /* Оверлей карты */
+    #mapOverlay {
+      position: fixed; inset: 0; background: rgba(10, 14, 20, .88);
+      display: none; align-items: center; justify-content: center;
+      z-index: 50; pointer-events: auto;
+    }
+    #mapOverlay.show { display: flex; }
+    #mapCanvas {
+      background: #16202c; border: 2px solid #4a6a8a; border-radius: 12px;
+      max-width: 92vw; max-height: 82vh;
+    }
+    #mapClose {
+      position: absolute; top: 18px; right: 22px;
+      background: #c0392b; color: #fff; border: none; border-radius: 10px;
+      padding: 8px 14px; font-size: 14px; font-weight: 700; cursor: pointer;
     }
 
     #joystick {
@@ -60,19 +87,26 @@
       <span id="prisonersLabel">Заключённых: 0</span>
       <span id="alarmLabel">Тревога: выкл</span>
     </div>
-    <div id="hint">WASD — ходьба, мышь — обзор, E — дверь, T — тревога, R — сменить роль</div>
+    <div id="btnMapTop">🗺 Карта (M)</div>
+    <div id="hint">WASD — ходьба, Пробел — прыжок, мышь — обзор, E — дверь, T — тревога, R — роль, M — карта</div>
     <div id="joystick"><div id="stick"></div></div>
     <div id="buttons">
+      <div class="btn" id="btnJump">Прыжок</div>
       <div class="btn" id="btnDoor">Дверь</div>
       <div class="btn" id="btnAlarm">Тревога</div>
       <div class="btn" id="btnRole">Роль</div>
     </div>
   </div>
 
+  <div id="mapOverlay">
+    <canvas id="mapCanvas" width="640" height="560"></canvas>
+    <button id="mapClose">Закрыть</button>
+  </div>
+
   <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
   <script>
-  // ================= Тюрьма 3D — v0.5 =================
-  // Всё в одном файле. Спавн перед воротами, здание по плану 240x180 (сжато x0.5).
+  // ================= Тюрьма 3D — v0.6 =================
+  // + Карта тюрьмы (M) + Прыжок (Space) + нормальные проходы без порогов.
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(0x87a6c4);
@@ -141,21 +175,22 @@
   const WALL_H = 4;
   const T = 0.35;
 
-  // Стена с проёмом по центру
-  function addWallGap(len, x, z, axis, gap = 2.6, mat = matWallIn, h = WALL_H) {
+  // Стена с проёмом (без нижнего порога!)
+  function addWallGap(len, x, z, axis, gap = 2.8, mat = matWallIn, h = WALL_H) {
     const side = (len - gap) / 2;
     if (axis === 'x') {
       if (side > 0) {
         addBox(side, h, T, x - (gap/2 + side/2), h/2, z, mat);
         addBox(side, h, T, x + (gap/2 + side/2), h/2, z, mat);
       }
-      addBox(gap, Math.max(h - 3, 0.3), T, x, 3 + Math.max(h-3, 0.3)/2, z, mat);
+      // верхняя перемычка
+      addBox(gap, Math.max(h - 3.2, 0.3), T, x, 3.2 + Math.max(h-3.2, 0.3)/2, z, mat);
     } else {
       if (side > 0) {
         addBox(T, h, side, x, h/2, z - (gap/2 + side/2), mat);
         addBox(T, h, side, x, h/2, z + (gap/2 + side/2), mat);
       }
-      addBox(T, Math.max(h - 3, 0.3), gap, x, 3 + Math.max(h-3, 0.3)/2, z, mat);
+      addBox(T, Math.max(h - 3.2, 0.3), gap, x, 3.2 + Math.max(h-3.2, 0.3)/2, z, mat);
     }
   }
 
@@ -168,74 +203,57 @@
   addBox(HALF_X*2, OUT_H, T, 0, OUT_H/2, HALF_Z, matWall);
   addBox(T, OUT_H, HALF_Z*2, -HALF_X, OUT_H/2, 0, matWall);
   addBox(T, OUT_H, HALF_Z*2, HALF_X, OUT_H/2, 0, matWall);
-  // Южная стена с воротами
   addWallGap(HALF_X*2, 0, -HALF_Z, 'x', 6, matWall, OUT_H);
 
   // ---------- Входной блок (снизу) ----------
-  // X: -16..16, Z: -45..-26
   addFloor(32, 19, 0, -35.5, matEntry);
-  // Крыша входного блока
   addBox(32, 0.4, 19, 0, WALL_H + 0.2, -35.5, matRoof, false);
-  // Перегородки: приёмная / пропускной / контрольный
   addWallGap(19, -10.5, -35.5, 'z', 2.4, matWallIn);
   addWallGap(19, 10.5, -35.5, 'z', 2.4, matWallIn);
-  // Стена между входным блоком и главным коридором
   addWallGap(32, 0, -26, 'x', 4.2, matWallIn);
-  // Боковые стены входного блока
   addBox(T, WALL_H, 19, -16, WALL_H/2, -35.5, matWallIn);
   addBox(T, WALL_H, 19, 16, WALL_H/2, -35.5, matWallIn);
 
   // ---------- Главный коридор ----------
-  addFloor(10, 44, 0, -4, matCorridor); // Z: -26..18
-
-  // ---------- Поперечные коридоры ----------
-  addFloor(68, 6, 0, -6, matCorridor); // между блоками
-  addFloor(68, 6, 0, 16, matCorridor); // верхний поперечный
+  addFloor(10, 44, 0, -4, matCorridor);
+  addFloor(68, 6, 0, -6, matCorridor);
+  addFloor(68, 6, 0, 16, matCorridor);
 
   // ---------- Жилые блоки ----------
   function makeCellBlock(cx, cz, w = 34, d = 14) {
     addFloor(w, d, cx, cz, matCell);
-    // Крыша
     addBox(w, 0.4, d, cx, WALL_H + 0.2, cz, matRoof, false);
-    // Внешние стены блока
     addBox(w, WALL_H, T, cx, WALL_H/2, cz - d/2, matWallIn);
     addBox(w, WALL_H, T, cx, WALL_H/2, cz + d/2, matWallIn);
     addBox(T, WALL_H, d, cx - w/2, WALL_H/2, cz, matWallIn);
     addBox(T, WALL_H, d, cx + w/2, WALL_H/2, cz, matWallIn);
-
-    // Жилой коридор внутри
     addFloor(w - 2, 3, cx, cz, matCorridor);
-
-    // Камеры: 2 ряда по 5
     const n = 5;
     const cw = (w - 2) / n;
     for (let i = 0; i < n; i++) {
       const x = cx - w/2 + 1 + cw * (i + 0.5);
       addBox(T, WALL_H, d/2 - 1.5, x - cw/2, WALL_H/2, cz + d/4, matWallIn);
-      addWallGap(cw, x, cz + 1.5, 'x', 1.4, matWallIn);
+      addWallGap(cw, x, cz + 1.5, 'x', 1.5, matWallIn);
       addBox(T, WALL_H, d/2 - 1.5, x - cw/2, WALL_H/2, cz - d/4, matWallIn);
-      addWallGap(cw, x, cz - 1.5, 'x', 1.4, matWallIn);
+      addWallGap(cw, x, cz - 1.5, 'x', 1.5, matWallIn);
     }
-    // Вход в блок со стороны главного коридора
-    addWallGap(d, cx + w/2, cz, 'z', 3, matWallIn);
+    addWallGap(d, cx + w/2, cz, 'z', 3.2, matWallIn);
   }
 
-  makeCellBlock(-26, 6); // Блок A (слева сверху)
-  makeCellBlock(-26, -16); // Блок B (слева снизу)
-  makeCellBlock( 26, -16); // Блок C (справа снизу)
+  makeCellBlock(-26, 6);
+  makeCellBlock(-26, -16);
+  makeCellBlock( 26, -16);
 
-  // ---------- Комната охраны (справа сверху) ----------
+  // ---------- Комната охраны ----------
   addFloor(26, 16, 25, 6, matGuardRoom);
   addBox(26, 0.4, 16, 25, WALL_H + 0.2, 6, matRoof, false);
   addBox(26, WALL_H, T, 25, WALL_H/2, 14, matWallIn);
   addBox(T, WALL_H, 16, 12, WALL_H/2, 6, matWallIn);
   addBox(T, WALL_H, 16, 38, WALL_H/2, 6, matWallIn);
   addWallGap(26, 25, -2, 'x', 2.8, matWallIn);
-  // Внутренняя перегородка (пост охраны)
   addWallGap(16, 29, 6, 'z', 2.4, matWallIn);
 
   // ---------- Служебные блоки ----------
-  // Слева: склад/мастерская/медпункт/душевые
   addFloor(24, 14, -36, 30, matService);
   addBox(24, 0.4, 14, -36, WALL_H + 0.2, 30, matRoof, false);
   addBox(24, WALL_H, T, -36, WALL_H/2, 37, matWallIn);
@@ -244,7 +262,6 @@
   addBox(T, WALL_H, 14, -48, WALL_H/2, 30, matWallIn);
   addBox(T, WALL_H, 14, -24, WALL_H/2, 30, matWallIn);
 
-  // Справа: столовая/кухня/персонал
   addFloor(24, 14, 36, 30, matService);
   addBox(24, 0.4, 14, 36, WALL_H + 0.2, 30, matRoof, false);
   addBox(24, WALL_H, T, 36, WALL_H/2, 37, matWallIn);
@@ -253,7 +270,7 @@
   addBox(T, WALL_H, 14, 24, WALL_H/2, 30, matWallIn);
   addBox(T, WALL_H, 14, 48, WALL_H/2, 30, matWallIn);
 
-  // ---------- Прогулочный двор (сверху по центру) ----------
+  // ---------- Прогулочный двор ----------
   addFloor(32, 18, 0, 30, matYard);
   addBox(32, WALL_H, T, 0, WALL_H/2, 39, matWall);
   addWallGap(32, 0, 21, 'x', 4.2, matWall);
@@ -265,17 +282,17 @@
   function addDoor(x, z, axis = 'x', w = 2.6, mat = matDoor, startOpen = false) {
     const sx = axis === 'x' ? w : 0.28;
     const sz = axis === 'x' ? 0.28 : w;
-    const mesh = addBox(sx, 3, sz, x, startOpen ? 4.5 : 1.5, z, mat);
+    const mesh = addBox(sx, 3, sz, x, startOpen ? 4.5 : 1.5, z, mat, !startOpen);
     doors.push({ mesh, open: startOpen, x, z });
     return mesh;
   }
-  addDoor(0, -45, 'x', 6, matGate, true); // главные ворота — ОТКРЫТЫ сразу
-  addDoor(0, -26, 'x', 4.2, matDoor, false); // вход в главный коридор
-  addDoor(0, 21, 'x', 4.2, matDoor, false); // вход во двор
-  addDoor(-9, 6, 'z', 3); // в блок A
-  addDoor(-9, -16, 'z', 3); // в блок B
-  addDoor( 9, -16, 'z', 3); // в блок C
-  addDoor(12, 6, 'z', 2.8); // в комнату охраны
+  addDoor(0, -45, 'x', 6, matGate, true);
+  addDoor(0, -26, 'x', 4.2, matDoor, true);
+  addDoor(0, 21, 'x', 4.2, matDoor, false);
+  addDoor(-9, 6, 'z', 3, matDoor, true);
+  addDoor(-9, -16, 'z', 3, matDoor, true);
+  addDoor( 9, -16, 'z', 3, matDoor, true);
+  addDoor(12, 6, 'z', 2.8, matDoor, true);
 
   // ---------- NPC ----------
   const npcs = [];
@@ -303,11 +320,13 @@
     guards.push(makeNPC(matGuard, 18 + i * 3, 6, 'guard'));
   }
 
-  // ---------- Игрок: СПАВН ПЕРЕД ВОРОТАМИ ----------
+  // ---------- Игрок ----------
   const player = {
-    pos: new THREE.Vector3(0, 0, -54), // снаружи, прямо перед воротами
-    yaw: 0, // смотрит на +Z, внутрь тюрьмы
+    pos: new THREE.Vector3(0, 0, -54),
+    yaw: 0,
     pitch: 0.18,
+    vy: 0,
+    onGround: true,
     speed: 6,
     radius: 0.5,
     role: 'guard'
@@ -324,8 +343,17 @@
     if (e.code === 'KeyE') tryOpenDoor();
     if (e.code === 'KeyT') toggleAlarm();
     if (e.code === 'KeyR') toggleRole();
+    if (e.code === 'KeyM') toggleMap();
+    if (e.code === 'Space') { e.preventDefault(); doJump(); }
   });
   addEventListener('keyup', e => { keys[e.code] = false; });
+
+  function doJump() {
+    if (player.onGround) {
+      player.vy = 7.5;
+      player.onGround = false;
+    }
+  }
 
   let dragging = false, lastX = 0, lastY = 0;
   renderer.domElement.addEventListener('mousedown', e => { dragging = true; lastX = e.clientX; lastY = e.clientY; });
@@ -384,9 +412,12 @@
     stickEl.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`;
   }
 
+  document.getElementById('btnJump').addEventListener('click', doJump);
   document.getElementById('btnDoor').addEventListener('click', tryOpenDoor);
   document.getElementById('btnAlarm').addEventListener('click', toggleAlarm);
   document.getElementById('btnRole').addEventListener('click', toggleRole);
+  document.getElementById('btnMapTop').addEventListener('click', toggleMap);
+  document.getElementById('mapClose').addEventListener('click', toggleMap);
 
   // ---------- Логика ----------
   let alarm = false;
@@ -400,6 +431,18 @@
     if (best) {
       best.open = !best.open;
       best.mesh.position.y = best.open ? 4.5 : 1.5;
+      // Коллайдер двери включается/выключается
+      const c = colliders.find(cc => cc.mesh === best.mesh);
+      if (c) {
+        if (best.open) { c.minX = 9999; c.maxX = 9999; }
+        else {
+          const p = best.mesh.position;
+          c.minX = p.x - best.mesh.geometry.parameters.width/2;
+          c.maxX = p.x + best.mesh.geometry.parameters.width/2;
+          c.minZ = p.z - best.mesh.geometry.parameters.depth/2;
+          c.maxZ = p.z + best.mesh.geometry.parameters.depth/2;
+        }
+      }
     }
   }
 
@@ -450,6 +493,123 @@
     }
   }
 
+  // ---------- КАРТА ----------
+  let mapOpen = false;
+  function toggleMap() {
+    mapOpen = !mapOpen;
+    const el = document.getElementById('mapOverlay');
+    if (mapOpen) {
+      el.classList.add('show');
+      drawMap();
+    } else {
+      el.classList.remove('show');
+    }
+  }
+
+  function drawMap() {
+    const c = document.getElementById('mapCanvas');
+    const ctx = c.getContext('2d');
+    const W = c.width, H = c.height;
+    ctx.clearRect(0, 0, W, H);
+
+    // фон
+    ctx.fillStyle = '#16202c';
+    ctx.fillRect(0, 0, W, H);
+
+    // масштаб: мир от -HALF_X-10..HALF_X+10, -HALF_Z-18..HALF_Z+5
+    const worldW = HALF_X * 2 + 20;
+    const worldH = HALF_Z * 2 + 30;
+    const scale = Math.min(W / worldW, H / worldH);
+    const offX = W / 2;
+    const offY = H / 2 + 10;
+
+    function tx(x) { return offX + x * scale; }
+    function ty(z) { return offY - z * scale; } // Z вверх
+
+    // сетка
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 1;
+    for (let x = -HALF_X; x <= HALF_X; x += 10) {
+      ctx.beginPath(); ctx.moveTo(tx(x), ty(-HALF_Z - 15)); ctx.lineTo(tx(x), ty(HALF_Z + 5)); ctx.stroke();
+    }
+    for (let z = -HALF_Z - 15; z <= HALF_Z + 5; z += 10) {
+      ctx.beginPath(); ctx.moveTo(tx(-HALF_X - 10), ty(z)); ctx.lineTo(tx(HALF_X + 10), ty(z)); ctx.stroke();
+    }
+
+    // комнаты (цветные прямоугольники)
+    function room(w, d, x, z, color, label) {
+      ctx.fillStyle = color;
+      const rx = tx(x - w/2), ry = ty(z + d/2);
+      const rw = w * scale, rh = d * scale;
+      ctx.fillRect(rx, ry, rw, rh);
+      if (label) {
+        ctx.fillStyle = '#111';
+        ctx.font = 'bold 11px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, tx(x), ty(z));
+      }
+    }
+
+    // Входной блок
+    room(32, 19, 0, -35.5, '#8ec5e8', 'ВХОД');
+    // Главный коридор
+    room(10, 44, 0, -4, '#cfcfcf', '');
+    // Поперечные
+    room(68, 6, 0, -6, '#cfcfcf', '');
+    room(68, 6, 0, 16, '#cfcfcf', '');
+    // Жилые блоки
+    room(34, 14, -26, 6, '#e6d68a', 'БЛОК A');
+    room(34, 14, -26, -16, '#e6d68a', 'БЛОК B');
+    room(34, 14, 26, -16, '#e6d68a', 'БЛОК C');
+    // Охрана
+    room(26, 16, 25, 6, '#f0b8b8', 'ОХРАНА');
+    // Служебные
+    room(24, 14, -36, 30, '#a8dba8', 'СКЛАД/МЕД');
+    room(24, 14, 36, 30, '#a8dba8', 'СТОЛОВАЯ');
+    // Двор
+    room(32, 18, 0, 30, '#d8bce8', 'ПРОГУЛКА');
+
+    // Внешние стены
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(tx(-HALF_X), ty(HALF_Z), HALF_X*2*scale, HALF_Z*2*scale);
+
+    // Ворота (проём)
+    ctx.fillStyle = '#3f6fb5';
+    ctx.fillRect(tx(-3), ty(-HALF_Z) - 2, 6 * scale, 4);
+
+    // Точка игрока
+    const px = tx(player.pos.x), py = ty(player.pos.z);
+    // конус направления
+    const dirLen = 14;
+    const fx = Math.sin(player.yaw), fz = Math.cos(player.yaw);
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(px + fx * dirLen, py - fz * dirLen);
+    ctx.strokeStyle = '#2fa04a';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    // сам игрок
+    ctx.beginPath();
+    ctx.arc(px, py, 6, 0, Math.PI * 2);
+    ctx.fillStyle = '#2fa04a';
+    ctx.fill();
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Легенда
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    ctx.fillText('ПЛАН ТЮРЬМЫ', 14, 12);
+    ctx.font = '12px sans-serif';
+    ctx.fillStyle = '#bcd';
+    ctx.fillText('Зелёная точка — вы. Нажмите M или Закрыть', 14, 32);
+  }
+
   // ---------- Цикл ----------
   const clock = new THREE.Clock();
   const forward = new THREE.Vector3();
@@ -478,11 +638,21 @@
       }
     }
 
-    // Ограничения мира: сзади можно отойти на 15 м от ворот
+    // Прыжок / гравитация
+    if (!player.onGround) {
+      player.vy -= 22 * dt;
+      player.pos.y += player.vy * dt;
+      if (player.pos.y <= 0) {
+        player.pos.y = 0;
+        player.vy = 0;
+        player.onGround = true;
+      }
+    }
+
     player.pos.x = Math.max(-HALF_X + 1, Math.min(HALF_X - 1, player.pos.x));
     player.pos.z = Math.max(-HALF_Z - 15, Math.min(HALF_Z - 1, player.pos.z));
 
-    playerMesh.position.set(player.pos.x, 1.1, player.pos.z);
+    playerMesh.position.set(player.pos.x, 1.1 + player.pos.y, player.pos.z);
     playerMesh.rotation.y = player.yaw;
 
     const camDist = 8, camHeight = 4.5;
@@ -495,6 +665,9 @@
     for (const npc of npcs) updateNPC(npc, dt);
 
     document.getElementById('prisonersLabel').textContent = 'Заключённых: ' + prisoners.length;
+
+    if (mapOpen) drawMap();
+
     renderer.render(scene, camera);
   }
 
